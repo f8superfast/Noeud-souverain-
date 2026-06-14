@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+contract SovereignCreditMutuel {
+    
+    string public name = "Sovereign Token";
+    string public symbol = "SOV";
+    
+    // Définition d'un membre du réseau (un Nœud)
+    struct Node {
+        int256 balance;         // Le solde peut être négatif (crédit mutuel)
+        int256 maxCreditLimit;  // Le découvert maximum autorisé pour ce nœud
+        bool isRegistered;      // Vérifie si le nœud fait partie du réseau
+        uint256 trustScore;     // Score de confiance basé sur l'activité
+    }
+
+    // Cartographie de tous les membres du réseau par leur adresse cryptographique
+    mapping(address => Node) public nodes;
+    
+    // Événements enregistrés à jamais sur la blockchain
+    event NodeRegistered(address indexed nodeAddress, int256 creditLimit);
+    event TransactionExecuted(address indexed from, address indexed to, uint256 amount);
+
+    // Le créateur du contrat pose les premières règles, mais perd le contrôle ensuite
+    address public immutable genesisNode;
+
+    constructor() {
+        genesisNode = msg.sender;
+    }
+
+    // 1. LE COMMENCEMENT : Enregistrer un nouveau membre et lui ouvrir sa ligne de crédit
+    function registerNode(address _newNodeAddress, int256 _initialCreditLimit) {
+        // Sécurité : Seul un membre de confiance ou le protocole décentralisé peut valider un nouveau nœud
+        require(msg.sender == genesisNode, "Non autorise");
+        require(!nodes[_newNodeAddress].isRegistered, "Noeud deja existant");
+        require(_initialCreditLimit <= 0, "La limite de decouvert doit etre negative ou nulle");
+
+        nodes[_newNodeAddress] = Node({
+            balance: 0, // Tout le monde commence à zéro
+            maxCreditLimit: _initialCreditLimit, // Ex: -100 tokens de liberté
+            isRegistered: true,
+            trustScore: 100 // Score initial maximum
+        });
+
+        emit NodeRegistered(_newNodeAddress, _initialCreditLimit);
+    }
+
+    // 2. L'ACTION : Échange de valeur entre deux pairs (sans intermédiaire)
+    function executeTransaction(address _to, uint256 _amount) public {
+        int256 amountInt = int256(_amount);
+        require(amountInt > 0, "Montant invalide");
+        require(nodes[msg.sender].isRegistered, "Emetteur non enregistre");
+        require(nodes[_to].isRegistered, "Destinataire non enregistre");
+
+        // LA RÈGLE D'OR : L'émetteur ne doit pas dépasser sa limite de découvert (débit négatif)
+        require(
+            nodes[msg.sender].balance - amountInt >= nodes[msg.sender].maxCreditLimit,
+            "Credit insuffisant : Vous devez rendre service au reseau pour remonter votre solde"
+        );
+
+        // LE CRÉDIT MUTUEL A SOMME NULLE : L'argent se crée et se détruit en simultané
+        nodes[msg.sender].balance -= amountInt; // Ton compte descend dans le négatif
+        nodes[_to].balance += amountInt;       // Le sien monte dans le positif
+
+        emit TransactionExecuted(msg.sender, _to, _amount);
+    }
+
+    // 3. LA TRANSPARENCE : Consulter sa balance souveraine
+    function getBalance(address _nodeAddress) public view returns (int256) {
+        require(nodes[_nodeAddress].isRegistered, "Noeud inexistant");
+        return nodes[_nodeAddress].balance;
+    }
+}
